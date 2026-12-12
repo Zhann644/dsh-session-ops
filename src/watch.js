@@ -188,20 +188,20 @@ export class WatchRuntime {
         const text = assistantTextFromEvent(event);
         if (text) sub.lastAssistantText = text;
         if (sub.kinds.has('assistant_message')) {
-          this.fire(sub, this.notifyAssistant(sub, event, text));
+          void this.handleMatch(sub, 'assistant_message', event, this.notifyAssistant(sub, event, text));
         }
         break;
       }
       case 'tool/result': {
         const error = toolErrorOf(event);
         if (error && sub.kinds.has('tool_error')) {
-          this.fire(sub, this.notifyToolError(sub, event, error));
+          void this.handleMatch(sub, 'tool_error', event, this.notifyToolError(sub, event, error));
         }
         break;
       }
       case 'turn/end': {
         if (sub.kinds.has('turn_end')) {
-          this.fire(sub, this.notifyTurnEnd(sub, event));
+          void this.handleMatch(sub, 'turn_end', event, this.notifyTurnEnd(sub, event));
         }
         break;
       }
@@ -355,16 +355,20 @@ export class WatchRuntime {
     return lines.join('\n');
   }
 
-  fire(sub, text) {
-    if (sub.dead) return;
-    const agent = this.ctx.agents.get(sub.agentId);
-    if (!agent) {
+  record(sub) {
+    if (sub.dead) return false;
+    if (!this.ctx.agents.get(sub.agentId)) {
       this.remove(sub.id);
-      return;
+      return false;
     }
     sub.fired += 1;
-    const keep = sub.fired < sub.maxEvents;
-    if (!keep) this.remove(sub.id);
+    if (sub.fired >= sub.maxEvents) this.remove(sub.id);
+    return true;
+  }
+
+  deliver(sub, text) {
+    const agent = this.ctx.agents.get(sub.agentId);
+    if (!agent) return false;
     try {
       const message = {
         id: randomUUID(),
@@ -374,10 +378,70 @@ export class WatchRuntime {
       };
       if (sub.wake) agent.followup(message);
       else agent.inject(message);
+      return true;
     } catch (error) {
       this.warn(error);
-      if (keep) this.remove(sub.id);
+      return false;
     }
+  }
+
+  fire(sub, text) {
+    if (!this.record(sub)) return;
+    if (sub.notify !== false) this.deliver(sub, text);
+  }
+
+  async sendReply(sub, kind, event) {
+    const mode = sub.replyMode;
+    const signal = new AbortController().signal;
+    if (mode === 'steer') {
+      let state;
+      try {
+        state = await this.ctx.sessionController.state({ sessionId: sub.sessionId }, signal);
+      } catch (error) {
+        return { ok: false, error: errorSummary(error) };
+      }
+      if (state.running !== true) {
+        return {
+          ok: false,
+          error: 'target turn is not running; steer would not reach a next step (use reply_mode=queue if that is intended)',
+        };
+      }
+    }
+    const requestId = `dsh-ops-reply-${randomUUID()}`;
+    try {
+      await this.ctx.sessionController.prompt(
+        {
+          requestId,
+          sessionId: sub.sessionId,
+          mode,
+          content: [{ type: 'text', text: sub.reply }],
+        },
+        signal,
+      );
+      return { ok: true, requestId, mode };
+    } catch (error) {
+      return { ok: false, error: errorSummary(error) };
+    }
+  }
+
+  async handleMatch(sub, kind, event, text) {
+    if (sub.dead) return;
+    let reply = null;
+    const shouldReply = Boolean(sub.reply) && (!sub.replyOnce || !sub.replied);
+    if (shouldReply) {
+      sub.replied = true;
+      reply = await this.sendReply(sub, kind, event);
+    }
+    if (sub.dead) return;
+    if (!this.record(sub)) return;
+    let notice = text;
+    if (reply) {
+      notice += reply.ok
+        ? `\nReply(${sub.replyMode}): delivered (request ${reply.requestId}).`
+        : `\nReply(${sub.replyMode}) FAILED: ${reply.error}`;
+    }
+    if (sub.notify !== false) this.deliver(sub, notice);
+    else if (reply && !reply.ok) this.deliver(sub, notice);
   }
 
   onQuestion(request, next) {
@@ -878,6 +942,27 @@ export class WatchRuntime {
         throw new Error(`dsh_session_subscribe: unknown event "${kind}" (allowed: ${EVENT_KINDS.join(', ')})`);
       }
     }
+    const reply = typeof params.reply === 'string' ? params.reply.trim() : '';
+    if (reply.length > 8000) throw new Error('dsh_session_subscribe: reply is too long (max 8000 chars)');
+    const replyMode = params.reply_mode ?? 'steer';
+    if (replyMode !== 'steer' && replyMode !== 'queue') {
+      throw new Error('dsh_session_subscribe: reply_mode must be steer or queue');
+    }
+    const replyOnce = params.reply_once !== false;
+    const notify = params.notify !== false;
+    if (reply && (kinds.has('question') || kinds.has('approval'))) {
+      throw new Error(
+        'dsh_session_subscribe: reply cannot target question/approval; use a separate subscription without reply and answer with dsh_session_answer',
+      );
+    }
+    if (reply && replyMode === 'steer' && kinds.has('turn_end')) {
+      throw new Error(
+        'dsh_session_subscribe: reply_mode=steer cannot target turn_end (the turn is already over); use reply_mode=queue',
+      );
+    }
+    if (!reply && !notify) {
+      throw new Error('dsh_session_subscribe: notify=false requires reply (otherwise there is nothing to do)');
+    }
     const perAgent = this.byAgent.get(callerId)?.size ?? 0;
     if (perAgent >= this.cfg.maxSubscriptionsPerAgent) {
       const ids = [...(this.byAgent.get(callerId) ?? [])].join(', ');
@@ -905,7 +990,12 @@ export class WatchRuntime {
       kinds,
       requestId: typeof params.request_id === 'string' ? params.request_id : undefined,
       wake: params.wake !== false,
-      includeCurrent: params.include_current !== false,
+      notify,
+      reply,
+      replyMode,
+      replyOnce,
+      replied: false,
+      includeCurrent: reply ? false : params.include_current !== false,
       afterSeq: Number.isFinite(params.after_seq) ? Number(params.after_seq) : state.cursor,
       maxEvents: Math.max(1, Math.min(20, Number(params.max_events ?? 1) || 1)),
       fired: 0,
@@ -1002,6 +1092,8 @@ export class WatchRuntime {
       ...(sub.requestId ? [`request: ${sub.requestId} (correlated turn)`] : []),
       `expires: ${fmtDuration(sub.timeoutMs)} from now`,
       `max events: ${sub.maxEvents}`,
+      ...(sub.reply ? [`reply: ${sub.replyMode} (${sub.replyOnce ? 'once' : 'every match'})`] : []),
+      ...(sub.notify === false ? ['notifications: off (only reply failures/expiry are injected)'] : []),
       `delivery: ${sub.wake ? 'wake (a new turn in this session)' : 'inject (next step only; it does not start a turn)'}`,
     ].join('\n');
   }
@@ -1017,7 +1109,7 @@ export class WatchRuntime {
       if (!sub) continue;
       const remaining = Math.max(0, sub.deadline - Date.now());
       lines.push(
-        `${sub.id}  ${sub.sessionId}  ${[...sub.kinds].join(',')}${sub.requestId ? `  request=${sub.requestId}` : ''}  fired=${sub.fired}/${sub.maxEvents}  expires in ${fmtDuration(remaining)}`,
+        `${sub.id}  ${sub.sessionId}  ${[...sub.kinds].join(',')}${sub.requestId ? `  request=${sub.requestId}` : ''}${sub.reply ? `  reply=${sub.replyMode}${sub.replyOnce ? '/once' : ''}` : ''}${sub.notify === false ? '  notify=off' : ''}  fired=${sub.fired}/${sub.maxEvents}  expires in ${fmtDuration(remaining)}`,
       );
     }
     return lines.join('\n');

@@ -300,7 +300,7 @@ export function apply(ctx, config = {}) {
     tool({
       name: 'dsh_session_subscribe',
       description:
-        "Watch one session and receive a short notice when a matching event happens; by default the notice starts a new turn in this session. Use this instead of dsh_session_send wait=true when the target may take more than a few seconds. Subscriptions are one-shot by default and expire after timeout_ms (up to 24h); expiry delivers a notice so the caller can re-subscribe. Set max_events to keep listening for a few notifications. Use action=list or action=cancel to manage this agent's subscriptions. A pending question or approval can be settled with dsh_session_answer; a human can still answer in the target UI.",
+        "Watch one session and receive a short notice when a matching event happens; by default the notice starts a new turn in this session. Use this instead of dsh_session_send wait=true when the target may take more than a few seconds. Set reply to inject text into the target's running turn on a matching live event (reply_mode=steer) or its next turn (queue); reply cannot target question/approval. Subscriptions are one-shot by default and expire after timeout_ms (up to 24h); expiry delivers a notice so the caller can re-subscribe. Set max_events to keep listening for a few notifications; notify=false with reply makes a silent watchdog. Use action=list or action=cancel to manage this agent's subscriptions. A pending question or approval can be settled with dsh_session_answer; a human can still answer in the target UI.",
       parameters: objectSchema({
         action: {
           type: 'string',
@@ -328,8 +328,23 @@ export function apply(ctx, config = {}) {
         wake: boolean(
           'subscribe: true wakes this session with a new turn; false injects at the next step without starting one. Defaults to true.',
         ),
+        reply: string(
+          'subscribe: text to inject into the target on a matching live event. Not allowed with question/approval events; those require dsh_session_answer. Max 8000 chars.',
+        ),
+        reply_mode: {
+          type: 'string',
+          enum: ['steer', 'queue'],
+          description:
+            'reply: steer injects at the target next step (requires running turn); queue delivers after the current turn. Defaults to steer.',
+        },
+        reply_once: boolean(
+          'reply: send only on the first matching event. Defaults to true; false replies on every match until max_events.',
+        ),
+        notify: boolean(
+          'subscribe: deliver the event notice to this caller. Defaults to true; false requires reply and keeps a silent watchdog.',
+        ),
         max_events: integer(
-          'subscribe: notifications before the subscription ends; 1-20. Defaults to 1 (one-shot).',
+          'subscribe: matching events before the subscription ends; 1-20. Defaults to 1 (one-shot).',
           { minimum: 1, maximum: 20 },
         ),
         timeout_ms: integer('subscribe: lifetime; 1000-86400000 (24h). Defaults to 600000; expiry sends a notice.', {

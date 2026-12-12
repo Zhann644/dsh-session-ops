@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH session ops",
-    "description": "List workspaces, manage sessions, message and subscribe to other sessions, and read bounded session slices."
+    "description": "List workspaces, manage sessions, message and subscribe to other sessions, inject replies on events, and read bounded session slices."
   }
 }

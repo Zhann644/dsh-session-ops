@@ -22,6 +22,30 @@ Approval notifications are emitted only for a real forwarded `approval/request` 
 
 A subscription TTL starts at creation and is not extended by events. When it expires, the plugin removes the subscription and delivers a `subscription ... expired` notice to the caller (wake or inject according to `wake`), including the last correlated turn and re-subscribe/read hints. `max_events` is a total budget across all requested event kinds, so a `question`/`approval` can consume the budget before `turn_end`; use `max_events` large enough, or separate subscriptions. `request_id` is the `dsh_session_send` request id and correlates only that send's turn; it is not a session-global filter.
 
+## Inline reply (watchdog)
+
+`dsh_session_subscribe` can also inject a short reply into the target when a live event matches, without waking the caller:
+
+```json
+{
+  "session_id": "session-...",
+  "events": ["assistant_message"],
+  "reply": "停止改 migration，先把测试跑完",
+  "reply_mode": "steer",
+  "reply_once": true,
+  "notify": false,
+  "max_events": 1,
+  "timeout_ms": 4500000
+}
+```
+
+- `reply_mode=steer` calls the same `sessionController.prompt(mode=steer)` path as `dsh_session_send`; DSH puts it in the target's next-step inbox. The target sees it at the next step boundary, **not** in the middle of a running tool. A steer requires a running turn; if the turn has already ended, delivery fails and is reported.
+- `reply_mode=queue` delivers as a normal follow-up after the current turn; if the target is idle it starts a new turn. Use queue for `turn_end` (steer is rejected there).
+- `reply_once=true` (default) sends only on the first matching live event. `reply_once=false` replies on every match until `max_events`. A reply subscription ignores `include_current`; only future live events trigger a reply.
+- `notify=false` suppresses successful event notices so a pure watchdog does not wake or inject into the caller. Reply failures and TTL expiry still produce a notice (injected, not a new turn when `wake=false`). `notify=false` requires `reply`.
+- `reply` cannot target `question`/`approval`; those remain notification-only and are answered explicitly with `dsh_session_answer`. A reply is ordinary user text, never an approval grant; the approval policy is unchanged.
+- `max_events` counts matching events, not only notices. For a one-shot watchdog use `max_events=1`; for a long watch increase it and the TTL.
+
 ## Install
 
 Install the package directory through the profile's Plugin Manager bundle installer. The package has no build step and imports no DSH packages; it resolves everything through Host services at runtime.
