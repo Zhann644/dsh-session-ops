@@ -1,6 +1,9 @@
 /** One-shot event subscriptions, pending question/approval capture, and wake delivery. */
 
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import {
   assistantTextFromEvent,
   findCorrelatedEvent,
@@ -13,6 +16,7 @@ import { clip, errorSummary, fmtDuration, humanReason, parseJson } from './util.
 export const EVENT_KINDS = ['turn_end', 'assistant_message', 'tool_error', 'question', 'approval'];
 const TURN_KINDS = ['turn_end', 'assistant_message', 'tool_error'];
 const PENDING_TTL_MS = 30 * 60 * 1000;
+const LOST_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PENDING = 64;
 
 function questionDetailFromCall(event) {
@@ -62,7 +66,9 @@ export class WatchRuntime {
       }),
       this.ctx.on('agent/disposed', (payload) => this.dropAgent(payload?.agent?.id)),
     ];
+    this.flushLost();
     return () => {
+      this.notifyLost();
       this.disposed = true;
       for (const timer of this.timers) clearTimeout(timer);
       this.timers.clear();
@@ -101,6 +107,82 @@ export class WatchRuntime {
     } catch {
       // Logging must never break event dispatch.
     }
+  }
+
+  lostFile() {
+    const home = process.env.DSH_HOME || join(homedir(), '.dsh');
+    return join(home, 'dsh-session-ops-lost-subscriptions.json');
+  }
+
+  readLost() {
+    try {
+      const parsed = JSON.parse(readFileSync(this.lostFile(), 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  writeLost(entries) {
+    try {
+      const file = this.lostFile();
+      mkdirSync(dirname(file), { recursive: true });
+      const tmp = `${file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(entries));
+      renameSync(tmp, file);
+    } catch (error) {
+      this.warn(error);
+    }
+  }
+
+  deliverTo(agent, wake, text) {
+    if (!agent) return false;
+    try {
+      const message = {
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text }],
+        source: { kind: 'dsh-ops-subscription' },
+      };
+      if (wake) agent.followup(message);
+      else agent.inject(message);
+      return true;
+    } catch (error) {
+      this.warn(error);
+      return false;
+    }
+  }
+
+  notifyLost() {
+    const lost = this.readLost();
+    for (const sub of [...this.subs.values()]) {
+      if (sub.dead) continue;
+      const turn = sub.turnNumber != null ? ` · last turn ${sub.turnNumber}` : '';
+      const text = [
+        `[dsh subscription ${sub.id} lost after plugin reload] ${sub.sessionId} · events: ${[...sub.kinds].join(', ')}${turn}`,
+        'The plugin was hot-reloaded and its in-memory subscription state was cleared. Re-subscribe:',
+        `dsh_session_subscribe session_id=${sub.sessionId} events=[...]${sub.requestId ? ` request_id=${sub.requestId}` : ''} timeout_ms=...`,
+        `Read: dsh_session_read session_id=${sub.sessionId} view=outline`,
+      ].join('\n');
+      const agent = this.ctx.agents.get(sub.agentId);
+      if (!this.deliverTo(agent, sub.wake, text)) {
+        lost.push({ agentId: sub.agentId, wake: sub.wake, text, at: Date.now() });
+      }
+    }
+    this.writeLost(lost);
+  }
+
+  flushLost() {
+    const lost = this.readLost();
+    if (lost.length === 0) return;
+    const remaining = [];
+    for (const entry of lost) {
+      if (!entry || typeof entry.agentId !== 'string' || typeof entry.text !== 'string') continue;
+      if (Date.now() - Number(entry.at) > LOST_TTL_MS) continue;
+      const agent = this.ctx.agents.get(entry.agentId);
+      if (!this.deliverTo(agent, entry.wake === true, entry.text)) remaining.push(entry);
+    }
+    this.writeLost(remaining);
   }
 
   later(callback, delay = 0) {
@@ -367,22 +449,7 @@ export class WatchRuntime {
   }
 
   deliver(sub, text) {
-    const agent = this.ctx.agents.get(sub.agentId);
-    if (!agent) return false;
-    try {
-      const message = {
-        id: randomUUID(),
-        role: 'user',
-        content: [{ type: 'text', text }],
-        source: { kind: 'dsh-ops-subscription' },
-      };
-      if (sub.wake) agent.followup(message);
-      else agent.inject(message);
-      return true;
-    } catch (error) {
-      this.warn(error);
-      return false;
-    }
+    return this.deliverTo(this.ctx.agents.get(sub.agentId), sub.wake, text);
   }
 
   fire(sub, text) {

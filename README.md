@@ -46,6 +46,12 @@ A subscription TTL starts at creation and is not extended by events. When it exp
 - `reply` cannot target `question`/`approval`; those remain notification-only and are answered explicitly with `dsh_session_answer`. A reply is ordinary user text, never an approval grant; the approval policy is unchanged.
 - `max_events` counts matching events, not only notices. For a one-shot watchdog use `max_events=1`; for a long watch increase it and the TTL.
 
+## Hot reload
+
+Subscriptions are process-memory state. When the plugin is disposed (including `dsh-hmr` reloads), the runtime sends each active subscriber a `[dsh subscription ... lost after plugin reload]` notice before clearing state, using that subscription's `wake` mode (wake or inject). The notice includes the target, event kinds, request id, last correlated turn, and a re-subscribe command. Subscriptions are not restored automatically, so re-subscribe after the reload.
+
+If the notice cannot be delivered (caller agent unavailable), it is queued as a tombstone in `$DSH_HOME/dsh-session-ops-lost-subscriptions.json` (falling back to `~/.dsh`) and retried when the plugin next loads; tombstones older than 24h are dropped. Subscription TTL timers, `later` timers, and event listeners are registered under the plugin effect and are cleared/disposed on unload.
+
 ## Install
 
 Install the package directory through the profile's Plugin Manager bundle installer. The package has no build step and imports no DSH packages; it resolves everything through Host services at runtime.
