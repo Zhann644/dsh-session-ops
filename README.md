@@ -6,6 +6,7 @@ Host-only DSH plugin with tools for operating the harness itself.
 
 - `dsh_workspace_list` — workspaces, paths, session counts, directory status.
 - `dsh_workspace_create` — register a workspace, optionally creating its directory.
+- `dsh_session_attach` — attach an existing session to a workspace whose path matches the session cwd; prepends to the workspace order.
 - `dsh_session_list` — sessions by workspace, with archived/subagent filters.
 - `dsh_session_create` — create an empty session in a workspace or directory.
 - `dsh_session_read` — outline / turns / search / expand, with reasoning and tool payloads folded by default.
@@ -15,6 +16,8 @@ Host-only DSH plugin with tools for operating the harness itself.
 - `dsh_session_rename` — rename a session.
 - `dsh_session_fork` — fork an event prefix into a new session.
 - `dsh_session_archive` — archive or unarchive a session.
+
+`dsh_session_attach` uses the workspace entity's `attachSession`: the session header's `cwd` realpath must equal the workspace path, the session is prepended to `sessionIds`, and the change is durable. It does not move cwd or rewrite the session log; an already attached session is a no-op. Unknown workspace/session, missing directory, and cwd mismatch errors are reported as returned.
 
 Questions and approvals are answered through the same forwarded Remote event channel the Web UI uses; the plugin does not fake session events. This bridge uses the installed `typertGateway` runtime interface, guarded against absence.
 

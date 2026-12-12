@@ -176,6 +176,35 @@ export async function workspaceCreate(ctx, cfg, params, exec) {
   ].join('\n');
 }
 
+export async function attachSessionToWorkspace(ctx, cfg, params, exec) {
+  const sessionId = String(params.session_id ?? '').trim();
+  const workspaceId = String(params.workspace_id ?? '').trim();
+  if (!sessionId) throw new Error('dsh_session_attach: session_id is required');
+  if (!workspaceId) throw new Error('dsh_session_attach: workspace_id is required');
+  const workspace = ctx.workspaceRegistry.get(workspaceId);
+  if (!workspace) {
+    const available = ctx.workspaceRegistry
+      .list()
+      .map((item) => `${item.id} (${item.title})`)
+      .join(', ');
+    throw new Error(
+      `dsh_session_attach: workspace ${workspaceId} not found${available ? `; available: ${available}` : ''}`,
+    );
+  }
+  const already = workspace.sessionIds.includes(sessionId);
+  try {
+    await workspace.attachSession(sessionId);
+  } catch (error) {
+    throw new Error(`dsh_session_attach: ${errorSummary(error)}`);
+  }
+  return [
+    `${already ? 'Already attached' : 'Attached'} session ${sessionId} to workspace [${workspace.id}] ${workspace.title}`,
+    `path: ${workspace.path}`,
+    `sessions: ${workspace.sessionIds.length}`,
+    `Next: dsh_workspace_list; dsh_session_list workspace_id=${workspace.id}`,
+  ].join('\n');
+}
+
 export async function sessionList(ctx, cfg, params, exec) {
   const limit = clamp(params.limit ?? 30, 1, 100);
   const offset = Math.max(0, Math.trunc(params.offset ?? 0));

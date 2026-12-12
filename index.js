@@ -3,6 +3,7 @@
 import {
   answerSession,
   archiveSession,
+  attachSessionToWorkspace,
   createSession,
   forkSession,
   readSession,
@@ -184,6 +185,23 @@ export function apply(ctx, config = {}) {
         return await workspaceCreate(ctx, cfg, args, exec);
       },
       presentCall: present('dsh_workspace_create'),
+    }),
+
+    tool({
+      name: 'dsh_session_attach',
+      description:
+        'Attach an existing session to a workspace. The session header cwd must resolve to the workspace path; membership prepends the session to the workspace order. Fails when the workspace or session is unknown, the cwd does not match, or the workspace directory is missing.',
+      parameters: objectSchema(
+        {
+          session_id: string('Existing session id to attach.', { minLength: 1 }),
+          workspace_id: string('Target workspace id from dsh_workspace_list.', { minLength: 1 }),
+        },
+        ['session_id', 'workspace_id'],
+      ),
+      async execute(args, exec) {
+        return await attachSessionToWorkspace(ctx, cfg, args, exec);
+      },
+      presentCall: present('dsh_session_attach'),
     }),
 
     tool({

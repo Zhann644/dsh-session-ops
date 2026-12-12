@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH session ops",
-    "description": "List workspaces, manage sessions, message and subscribe to other sessions, inject replies on events, read bounded session slices, and report subscription loss on plugin reload."
+    "description": "List workspaces, create or attach sessions, message and subscribe to other sessions, inject replies on events, read bounded session slices, and report subscription loss on plugin reload."
   }
 }
