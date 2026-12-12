@@ -64,7 +64,7 @@ function normalizeConfig(input) {
     maxResultChars: clamp(input?.maxResultChars ?? 16000, 2000, 60000),
     maxOutlineTurns: clamp(input?.maxOutlineTurns ?? 30, 5, 200),
     defaultWaitTimeoutMs: clamp(input?.defaultWaitTimeoutMs ?? 30000, 1000, 300000),
-    subscriptionTtlMs: clamp(input?.subscriptionTtlMs ?? 600000, 1000, 3600000),
+    subscriptionTtlMs: clamp(input?.subscriptionTtlMs ?? 600000, 1000, 86400000),
     maxSubscriptionsPerAgent: clamp(input?.maxSubscriptionsPerAgent ?? 8, 1, 32),
     maxSubscriptions: clamp(input?.maxSubscriptions ?? 64, 1, 256),
   };
@@ -300,7 +300,7 @@ export function apply(ctx, config = {}) {
     tool({
       name: 'dsh_session_subscribe',
       description:
-        "Watch one session and receive a short notice when a matching event happens; by default the notice starts a new turn in this session. Use this instead of dsh_session_send wait=true when the target may take more than a few seconds. Subscriptions are one-shot by default and expire after timeout_ms; set max_events to keep listening for a few notifications. Use action=list or action=cancel to manage this agent's subscriptions. A pending question or approval can be settled with dsh_session_answer; a human can still answer in the target UI.",
+        "Watch one session and receive a short notice when a matching event happens; by default the notice starts a new turn in this session. Use this instead of dsh_session_send wait=true when the target may take more than a few seconds. Subscriptions are one-shot by default and expire after timeout_ms (up to 24h); expiry delivers a notice so the caller can re-subscribe. Set max_events to keep listening for a few notifications. Use action=list or action=cancel to manage this agent's subscriptions. A pending question or approval can be settled with dsh_session_answer; a human can still answer in the target UI.",
       parameters: objectSchema({
         action: {
           type: 'string',
@@ -332,9 +332,9 @@ export function apply(ctx, config = {}) {
           'subscribe: notifications before the subscription ends; 1-20. Defaults to 1 (one-shot).',
           { minimum: 1, maximum: 20 },
         ),
-        timeout_ms: integer('subscribe: lifetime; 1000-3600000. Defaults to 600000.', {
+        timeout_ms: integer('subscribe: lifetime; 1000-86400000 (24h). Defaults to 600000; expiry sends a notice.', {
           minimum: 1000,
-          maximum: 3600000,
+          maximum: 86400000,
         }),
         subscription_id: string('cancel: subscription id from subscribe or list.'),
       }),

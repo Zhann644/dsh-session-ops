@@ -827,10 +827,37 @@ export class WatchRuntime {
   setTimer(sub, timeoutMs) {
     const timer = setTimeout(() => {
       this.timers.delete(timer);
-      if (!sub.dead) this.remove(sub.id);
+      if (!sub.dead) this.expire(sub);
     }, timeoutMs);
     sub.timer = timer;
     this.timers.add(timer);
+  }
+
+  expire(sub) {
+    if (sub.dead) return;
+    const agent = this.ctx.agents.get(sub.agentId);
+    const turn = sub.turnNumber != null ? `last correlated turn: ${sub.turnNumber}` : 'no correlated turn observed';
+    const text = [
+      `[dsh subscription ${sub.id} expired] ${sub.sessionId} · no matching event within ${fmtDuration(sub.timeoutMs)}`,
+      `events: ${[...sub.kinds].join(', ')}${sub.requestId ? ` · request: ${sub.requestId}` : ''} · notifications: ${sub.fired}/${sub.maxEvents}`,
+      `The target may still be running (${turn}). Re-subscribe with a longer timeout_ms (up to 24h), or read it first.`,
+      `Next: dsh_session_subscribe session_id=${sub.sessionId} events=[...]${sub.requestId ? ` request_id=${sub.requestId}` : ''} timeout_ms=...`,
+      `Read: dsh_session_read session_id=${sub.sessionId} view=outline`,
+    ].join('\n');
+    this.remove(sub.id);
+    if (!agent) return;
+    try {
+      const message = {
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text }],
+        source: { kind: 'dsh-ops-subscription' },
+      };
+      if (sub.wake) agent.followup(message);
+      else agent.inject(message);
+    } catch (error) {
+      this.warn(error);
+    }
   }
 
   async subscribe(params, exec) {
@@ -870,7 +897,7 @@ export class WatchRuntime {
       throw new Error(`dsh_session_subscribe: ${errorSummary(error)}. Use dsh_session_list to find a session id.`);
     }
 
-    const timeoutMs = Math.max(1000, Math.min(3600000, Number(params.timeout_ms ?? this.cfg.subscriptionTtlMs) || this.cfg.subscriptionTtlMs));
+    const timeoutMs = Math.max(1000, Math.min(86400000, Number(params.timeout_ms ?? this.cfg.subscriptionTtlMs) || this.cfg.subscriptionTtlMs));
     const sub = {
       id: `sub-${Date.now().toString(36)}-${(this.counter += 1).toString(36)}`,
       agentId: callerId,
@@ -928,7 +955,7 @@ export class WatchRuntime {
           if (sub.dead) return this.subscribeOutput(sub);
         }
       }
-      if (sub.includeCurrent && sub.requestId && TURN_KINDS.some((kind) => kinds.has(kind))) {
+      if (sub.requestId && TURN_KINDS.some((kind) => kinds.has(kind))) {
         const snapshot = await this.ctx.sessionQuery.readSession(sessionId);
         const resolved = resolveRequestTurn(snapshot, sub.requestId);
         if (resolved?.turn != null) {
@@ -936,17 +963,19 @@ export class WatchRuntime {
           sub.turnStartAt = resolved.turnStartAt;
           sub.userSeq = resolved.userSeq;
           sub.lastAssistantText = lastAssistantTextInTurn(snapshot, resolved.turn);
-          for (const kind of TURN_KINDS) {
-            if (!kinds.has(kind)) continue;
-            const event = findCorrelatedEvent(snapshot, resolved.turn, kind, resolved.userSeq);
-            if (!event) continue;
-            if (kind === 'turn_end') this.fire(sub, this.notifyTurnEnd(sub, event));
-            else if (kind === 'assistant_message') {
-              this.fire(sub, this.notifyAssistant(sub, event, assistantTextFromEvent(event)));
-            } else {
-              this.fire(sub, this.notifyToolError(sub, event, toolErrorOf(event)));
+          if (sub.includeCurrent) {
+            for (const kind of TURN_KINDS) {
+              if (!kinds.has(kind)) continue;
+              const event = findCorrelatedEvent(snapshot, resolved.turn, kind, resolved.userSeq);
+              if (!event) continue;
+              if (kind === 'turn_end') this.fire(sub, this.notifyTurnEnd(sub, event));
+              else if (kind === 'assistant_message') {
+                this.fire(sub, this.notifyAssistant(sub, event, assistantTextFromEvent(event)));
+              } else {
+                this.fire(sub, this.notifyToolError(sub, event, toolErrorOf(event)));
+              }
+              if (sub.dead) return this.subscribeOutput(sub);
             }
-            if (sub.dead) return this.subscribeOutput(sub);
           }
         }
       }

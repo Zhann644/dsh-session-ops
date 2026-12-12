@@ -20,6 +20,8 @@ Questions and approvals are answered through the same forwarded Remote event cha
 
 Approval notifications are emitted only for a real forwarded `approval/request` frame. The notice carries the tool name, reason, `event_id`, and (when available) the tool-call `call_id`; a local cache or a transient `pendingInput` alone never produces an "approval · tool ?" notice. `question`/`approval` are session-level: `request_id` correlates only turn events, and `after_seq` does not filter pending questions/approvals. If a notice has no `event_id`/`call_id`, do not answer it with the send request id; re-read the target and wait for a fresh pending request.
 
+A subscription TTL starts at creation and is not extended by events. When it expires, the plugin removes the subscription and delivers a `subscription ... expired` notice to the caller (wake or inject according to `wake`), including the last correlated turn and re-subscribe/read hints. `max_events` is a total budget across all requested event kinds, so a `question`/`approval` can consume the budget before `turn_end`; use `max_events` large enough, or separate subscriptions. `request_id` is the `dsh_session_send` request id and correlates only that send's turn; it is not a session-global filter.
+
 ## Install
 
 Install the package directory through the profile's Plugin Manager bundle installer. The package has no build step and imports no DSH packages; it resolves everything through Host services at runtime.
@@ -33,7 +35,7 @@ Install the package directory through the profile's Plugin Manager bundle instal
 | `maxResultChars` | `16000` | Maximum characters in one tool result. |
 | `maxOutlineTurns` | `30` | Turns shown by the default outline view. |
 | `defaultWaitTimeoutMs` | `30000` | Default `dsh_session_send` wait. |
-| `subscriptionTtlMs` | `600000` | Default subscription lifetime. |
+| `subscriptionTtlMs` | `600000` | Default subscription lifetime (max 24h). |
 | `maxSubscriptionsPerAgent` | `8` | Per-agent subscription cap. |
 | `maxSubscriptions` | `64` | Global subscription cap. |
 
